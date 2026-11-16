@@ -1,0 +1,34 @@
+# clippy.toml
+# Custom Clippy configuration for code quality, safety, and modern standards.
+
+# Minimum Supported Rust Version (MSRV)
+# Prevents Clippy from suggesting features newer than this version
+msrv = "1.75.0"
+
+# --- 1. STRICTNESS & CODE METRICS ---
+# Lowering thresholds to enforce cleaner, modular code
+too-many-arguments-threshold = 6     # Default is 7
+cognitive-complexity-threshold = 20  # Default is 25
+too-many-lines-threshold = 80       # Default is 100
+
+# --- 2. SECURITY & TESTING RESTRICTIONS ---
+# Ban hidden panics and debugging artifacts in production code
+allow-unwrap-in-tests = true         # Allow unwrap() only in tests
+allow-panic-in-tests = true          # Allow panic!() only in tests
+allow-dbg-in-tests = false           # Never allow dbg!() macro anywhere
+
+# --- 3. DISALLOWED METRICS & PATHS ---
+# Block risky, unsafe, or non-thread-safe methods
+disallowed-methods = [
+    { path = "std::env::set_current_dir", reason = "Changing the current directory is not thread-safe." },
+    { path = "std::mem::forget", reason = "Use ManuallyDrop instead for explicit ownership management." },
+    { path = "std::option::Option::unwrap", reason = "Production code must handle None safely or use `.expect()` with a meaningful error message." },
+    { path = "std::result::Result::unwrap", reason = "Production code must handle Err safely or use `.expect()` with a meaningful error message." }
+]
+
+# Ban placeholder or lazy naming conventions
+disallowed-names = ["foo", "bar", "baz", "qux", "test_var"]
+
+# --- 4. API STABILITY ---
+# Set to false to optimize internal/private APIs without worrying about public breaking changes
+avoid-breaking-exported-api = false

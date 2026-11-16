@@ -14,15 +14,56 @@ pub fn read_input() -> Result<String, io::Error>{
     Ok(buffer)
 }
 
+pub fn find_key_and_value(arg: String) -> Result<(String, String), &'static str>{
+    let split_str: Vec<&str> = arg.split(" ").collect();
+    if split_str.len() > 2 {
+        return Err("More than just Key, Value pair.");
+    }
+    else if split_str.is_empty() {
+        return Err("No arguments provided");
+    }
+
+    let key = match split_str.get(0) {
+        Some(val) => *val,
+        None => return Err("Key not found in args")
+    };
+    let value = match split_str.get(1) {
+        Some(val) => *val,
+        None => return Err("Value not found in args")
+    };
+    
+    return Ok((String::from(key), String::from(value)));
+}
+
+pub fn find_key(arg: String) -> Result<String, &'static str> {
+    let split_str: Vec<&str> = arg.split(" ").collect();
+    if split_str.len() > 1 {
+        return Err("More than just Key in args");
+    }
+    else if split_str.is_empty() {
+        return Err("No arguments provided");
+    }
+
+    let key = match split_str.get(0) {
+        Some(val) => *val,
+        None => return Err("Key not found in args")
+    };
+
+    return Ok(String::from(key));
+
+    }
 
 pub fn find_operation_and_args(s: String) -> Result<(String, String), &'static str> {
     let split_input: Vec<&str> = s.split(' ').collect();
 
     // Grab the first word which should be the command and if getting it fails then return error
-    let op = split_input.first().ok_or("No OP Found")?;
+    let op = match split_input.first() {
+        Some(val) => *val,
+        None => return Err("Could not find operator in input")
+    };
 
     // Get operation into proper string format
-    let op_str = String::from(*op);
+    let op_str = String::from(op);
 
     // Create string for arguments to be added to
     let mut args = String::new();
@@ -31,8 +72,11 @@ pub fn find_operation_and_args(s: String) -> Result<(String, String), &'static s
     for arg in split_input {
         if op_str != arg {
             args.push_str(arg);
+            args.push(' ');
         }
     }
+
+    args.pop();
 
     Ok((op_str, args))
 }

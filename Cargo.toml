@@ -20,3 +20,6 @@ dbg_macro = "deny"
 todo = "warn"
 panic_in_result_fn = "warn"
 tests_outside_test_module = "warn"
+
+[dependencies]
+jiff = "0.2.38"

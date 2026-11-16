@@ -1,50 +1,192 @@
-pub fn run_operation(op: &str, argumnets: &str) -> Result<(), &'static str> {
+use std::collections::LinkedList;
+use crate::{db, parser};
+
+pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>) -> Result<(), &'static str> {
     // Based on operation run the following function
     match op {
-        "SET" => set_operation(argumnets),
-        "GET" => get_operation(argumnets),
-        "DEL" => del_operation(argumnets),
-        "EXISTS" => exists_operation(argumnets),
-        "MSET" => mset_operation(argumnets),
-        "MGET" => mget_operation(argumnets),
-        "EXPIRE" => expire_operation(argumnets),
-        "TTL" => ttl_operation(argumnets),
-        "RANGE" => range_operation(argumnets),
-        "BEGIN" => begin_operation(argumnets),
-        "COMMIT" => commit_operation(argumnets),
-        "ABORT" => abort_operation(argumnets),
-        "HSET" => hset_operation(argumnets),
-        "HGET" => hget_operation(argumnets),
-        "HGETALL" => hgetall_operation(argumnets),
-        "LPUSH" => lpush_operation(argumnets),
-        "RPUSH" => rpush_operation(argumnets),
-        "LRANGE" => lrange_operation(argumnets),
-        "INCR" => incr_operation(argumnets),
-        "DECR" => decr_operation(argumnets),
-        "FLUSHDB" => flushdb_operation(argumnets),
+        "SET" => set_operation(String::from(argumnets), list, Some(true)),
+        "GET" => {
+            match get_operation(String::from(argumnets), list) {
+                Ok(output) => println!("{output}"),
+                Err(e) => println!("{e}")
+            };
+        },
+        "EXIT" => exit_operation(argumnets, list),
+        "DEL" => del_operation(argumnets, list),
+        "EXISTS" => exists_operation(argumnets, list),
+        "MSET" => mset_operation(argumnets, list),
+        "MGET" => mget_operation(argumnets, list),
+        "EXPIRE" => expire_operation(argumnets, list),
+        "TTL" => ttl_operation(argumnets, list),
+        "RANGE" => range_operation(argumnets, list),
+        "BEGIN" => begin_operation(argumnets, list),
+        "COMMIT" => commit_operation(argumnets, list),
+        "ABORT" => abort_operation(argumnets, list),
+        "HSET" => hset_operation(argumnets, list),
+        "HGET" => hget_operation(argumnets, list),
+        "HGETALL" => hgetall_operation(argumnets, list),
+        "LPUSH" => lpush_operation(argumnets, list),
+        "RPUSH" => rpush_operation(argumnets, list),
+        "LRANGE" => lrange_operation(argumnets, list),
+        "INCR" => incr_operation(argumnets, list),
+        "DECR" => decr_operation(argumnets, list),
+        "FLUSHDB" => flushdb_operation(argumnets, list),
         _ => return Err("Command not Found!"),
     }
     Ok(())
 }
 
-fn set_operation(argumnets: &str) {}
-fn get_operation(argumnets: &str) {}
-fn del_operation(argumnets: &str) {}
-fn exists_operation(argumnets: &str) {}
-fn mset_operation(argumnets: &str) {}
-fn mget_operation(argumnets: &str) {}
-fn expire_operation(argumnets: &str) {}
-fn ttl_operation(argumnets: &str) {}
-fn range_operation(argumnets: &str) {}
-fn begin_operation(argumnets: &str) {}
-fn commit_operation(argumnets: &str) {}
-fn abort_operation(argumnets: &str) {}
-fn hset_operation(argumnets: &str) {}
-fn hget_operation(argumnets: &str) {}
-fn hgetall_operation(argumnets: &str) {}
-fn lpush_operation(argumnets: &str) {}
-fn rpush_operation(argumnets: &str) {}
-fn lrange_operation(argumnets: &str) {}
-fn incr_operation(argumnets: &str) {}
-fn decr_operation(argumnets: &str) {}
-fn flushdb_operation(argumnets: &str) {}
+pub fn set_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, update_file: Option<bool>) {
+    // Default value of update_file is false to prevent mistaken writes to db file.
+    let update_file = update_file.unwrap_or(false);
+
+    let mut found: bool = false;
+
+    let tvalues = match parser::find_key_and_value(argumnets) {
+        Ok(val) => val,
+        Err(e) => {
+            println!("Error while parsing arguments: {e}");
+            return;
+        }
+    };
+    
+    let key = tvalues.0;
+    let value = tvalues.1;
+
+
+    for node in list.iter_mut() {
+        if node.get_key() == key {
+            found = true;
+            node.update(key.clone(), value.clone());
+        }
+    }
+    if !found {
+        _ = list.push_front_mut(db::Nodes::new(key.clone(), value.clone()));
+    }
+
+    if update_file {
+        db::write_set(key.as_str(), value.as_str()).expect("Could not write set to db file");
+    }
+}
+
+pub fn get_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Result<String, &'static str> {
+
+    let key = match parser::find_key(argumnets) {
+        Ok(val) => val,
+        Err(e) => {
+            return Err(e);
+        }
+    };
+
+    for node in list.iter() {
+        if node.get_key() == key {
+            return Ok(node.get_value());
+        }
+    }
+    return Err("No Value Found");
+}
+
+pub fn exit_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    if !argumnets.is_empty() {
+        println!("EXIT does not take any arguments");
+        return;
+    }
+    println!("Exiting...");
+    std::process::exit(0);
+}
+
+pub fn del_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn exists_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn mset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn mget_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn expire_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn ttl_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn range_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn begin_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn commit_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn abort_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn hset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn hget_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn hgetall_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn lpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn rpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn lrange_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn incr_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn decr_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let _ = list;
+    println!("{argumnets}");
+}
+
+pub fn flushdb_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    list.clear();
+    db::delete_file();
+}
