@@ -116,7 +116,10 @@ pub fn del_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_
         None => return Err("Could not find node to split")
     };
     if write_to_file {
-        db::delete_key_to_file(key);
+        match db::delete_key_to_file(key) {
+            Ok(()) => (),
+            Err(_) => return Err("Could not delete file")
+        };
     }
     list.append(&mut temp_list);
 
@@ -124,8 +127,10 @@ pub fn del_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_
 }   
 
 pub fn exists_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+    match get_operation(String::from(argumnets), list) {
+        Ok(_) => println!("Value Exists"),
+        Err(e) => println!("{e}")
+    }
 }
 
 pub fn mset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {

@@ -36,12 +36,13 @@ pub fn find_key_and_value(arg: String) -> Result<(String, String), &'static str>
 }
 
 pub fn find_key(arg: String) -> Result<String, &'static str> {
+    if arg.trim().is_empty() {
+        return Err("No arguments provided");
+    }
+    
     let split_str: Vec<&str> = arg.split(" ").collect();
     if split_str.len() > 1 {
         return Err("More than just Key in args");
-    }
-    else if split_str.is_empty() {
-        return Err("No arguments provided");
     }
 
     let key = match split_str.get(0) {
