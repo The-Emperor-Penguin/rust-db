@@ -33,7 +33,10 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
     let mut list: LinkedList<Nodes> = LinkedList::new();
     
     //TODO: Need to change it so we can match case the first section of each line
-    let buf: BufReader<File> = read_file().unwrap();
+    let buf: BufReader<File> = match read_file() {
+        Ok(buf) => buf,
+        Err(_e) => return Ok(LinkedList::new())
+    };
     for line in buf.lines() {
         let line: String = match line {
             Ok(line) => line,
@@ -59,13 +62,20 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
                 }
                 sections.remove(0);
                 let arguments = sections.join(" ");
-                operations::set_operation(arguments, &mut list, None);
+                operations::set_operation(arguments, &mut list, false);
             },
             "SH" => operations::hset_operation(test_args, &mut list),
             "LSA" => operations::rpush_operation(test_args, &mut list),
             "LSP" => operations::lpush_operation(test_args, &mut list),
             "SE" => operations::expire_operation(test_args, &mut list),
-            "DEL" => operations::del_operation(test_args, &mut list),
+            "DEL" => {
+                if sections.len() > 2 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File curropted, please delete db file and try again!"));
+                }
+                sections.remove(0);
+                let arguments = sections.join(" ");
+                let _ = operations::del_operation(arguments, &mut list, false);
+            },
             _ => println!("DB is Corrupted")
         }
     }
@@ -97,7 +107,7 @@ pub fn write_set(key: &str, value: &str) -> std::io::Result<()> {
     output.push_str(":");
     output.push_str(value);
     output.push_str("\n");
-    write_to_file(output.as_str());
+    write_to_file(output.as_str())?;
     Ok(())
 }
 
@@ -125,8 +135,16 @@ fn write_to_file(output: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn delete_file() {
-    let _ = fs::remove_file(DB_FILE);
+pub fn delete_file() -> std::io::Result<()>{
+    fs::remove_file(DB_FILE)
+}
+
+pub fn delete_key_to_file(key: String) -> std::io::Result<()> {
+    let mut output = String::from("DEL:");
+    output.push_str(key.as_str());
+    output.push_str("\n");
+    write_to_file(output.as_str())?;
+    Ok(())
 }
 
 //Create db file

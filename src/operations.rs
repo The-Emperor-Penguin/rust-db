@@ -1,10 +1,10 @@
 use std::collections::LinkedList;
-use crate::{db, parser};
+use crate::{db::{self, Nodes}, parser};
 
 pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>) -> Result<(), &'static str> {
     // Based on operation run the following function
     match op {
-        "SET" => set_operation(String::from(argumnets), list, Some(true)),
+        "SET" => set_operation(String::from(argumnets), list, true),
         "GET" => {
             match get_operation(String::from(argumnets), list) {
                 Ok(output) => println!("{output}"),
@@ -12,7 +12,15 @@ pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>
             };
         },
         "EXIT" => exit_operation(argumnets, list),
-        "DEL" => del_operation(argumnets, list),
+        "DEL" => {
+            match del_operation(String::from(argumnets), list, true) {
+                Ok(node) => {
+                    let key = node.get_key();
+                    println!("Node {key} deleted");
+                },
+                Err(e) => println!("Failed to delete node, Error: {e}")
+            }
+        },
         "EXISTS" => exists_operation(argumnets, list),
         "MSET" => mset_operation(argumnets, list),
         "MGET" => mget_operation(argumnets, list),
@@ -36,10 +44,7 @@ pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>
     Ok(())
 }
 
-pub fn set_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, update_file: Option<bool>) {
-    // Default value of update_file is false to prevent mistaken writes to db file.
-    let update_file = update_file.unwrap_or(false);
-
+pub fn set_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_to_file: bool) {
     let mut found: bool = false;
 
     let tvalues = match parser::find_key_and_value(argumnets) {
@@ -64,7 +69,7 @@ pub fn set_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, update
         _ = list.push_front_mut(db::Nodes::new(key.clone(), value.clone()));
     }
 
-    if update_file {
+    if write_to_file {
         db::write_set(key.as_str(), value.as_str()).expect("Could not write set to db file");
     }
 }
@@ -96,10 +101,27 @@ pub fn exit_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     std::process::exit(0);
 }
 
-pub fn del_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
-}
+pub fn del_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_to_file: bool) -> Result<Nodes, &'static str>{
+    let key = match parser::find_key(argumnets) {
+        Ok(key) => key,
+        Err(e) => return Err(e)
+    };
+    let pos = match list.iter().position(|x| x.get_key() == key) {
+        Some(value) => value,
+        None => return Err("No Value Found")
+    };
+    let mut temp_list = list.split_off(pos);
+    let node = match temp_list.pop_front() {
+        Some(node) => node,
+        None => return Err("Could not find node to split")
+    };
+    if write_to_file {
+        db::delete_key_to_file(key);
+    }
+    list.append(&mut temp_list);
+
+    return Ok(node);
+}   
 
 pub fn exists_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     let _ = list;
