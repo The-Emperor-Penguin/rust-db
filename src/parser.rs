@@ -54,6 +54,32 @@ pub fn find_key(arg: String) -> Result<String, &'static str> {
 
     }
 
+pub fn find_multi_set_args(s: String) -> Result<Vec<(String, String)>, &'static str> {
+    let mut output: Vec<(String, String)> = Vec::new(); 
+
+    let split_str: Vec<&str> = s.split(' ').collect();
+
+    if (split_str.len() % 2) == 1 {
+        return Err("Does not have proper key value pairs");
+    }
+
+    let mut string_store: String = String::new();
+
+    let mut key: bool = true; 
+
+    for arg in split_str {
+        if key {
+            string_store = String::from(arg);
+            key = false;
+        }
+        else {
+            output.push((string_store.clone(), String::from(arg)));
+            key = true;
+        }
+    }
+    return Ok(output);
+}
+
 pub fn find_operation_and_args(s: String) -> Result<(String, String), &'static str> {
     let split_input: Vec<&str> = s.split(' ').collect();
 
