@@ -36,8 +36,14 @@ pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>
         "LPUSH" => lpush_operation(argumnets, list),
         "RPUSH" => rpush_operation(argumnets, list),
         "LRANGE" => lrange_operation(argumnets, list),
-        "INCR" => incr_operation(argumnets, list),
-        "DECR" => decr_operation(argumnets, list),
+        "INCR" => match incr_operation(String::from(argumnets), list) {
+            Ok(t) => println!("Key value now: {t}"),
+            Err(e) => println!("{e}")
+        },
+        "DECR" => match decr_operation(String::from(argumnets), list) {
+            Ok(t) => println!("Key value now: {t}"),
+            Err(e) => println!("{e}")
+        },
         "FLUSHDB" => flushdb_operation(argumnets, list),
         _ => return Err("Command not Found!"),
     }
@@ -222,14 +228,66 @@ pub fn lrange_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     println!("{argumnets}");
 }
 
-pub fn incr_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn incr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Result<isize, &'static str> {
+    let arguments = argumnets.trim();
+    let mut number: isize = match arguments.parse::<isize>() {
+        Ok(number) => number,
+        Err(_) => return Err("Key is not a number")
+    };
+
+    let mut val = String::new();
+    for node in list.iter() {
+        if node.get_key() == arguments {
+            val = node.get_value();
+            number += 1;
+        }
+        
+    }
+    
+            if val.is_empty() {
+                return Err("could not find key");
+            }
+    set_operation(format!("{number} {val}"), list, true);
+    match del_operation(format!("{arguments}"), list, true) {
+        Ok(t) => {
+            let printkey = t.get_key();
+            println!("{printkey}");
+        },
+        Err(e) => println!("{e}")
+    };
+
+    return Ok(number);
 }
 
-pub fn decr_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn decr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Result<isize, &'static str> {
+    let arguments = argumnets.trim();
+    let mut number: isize = match arguments.parse::<isize>() {
+        Ok(number) => number,
+        Err(_) => return Err("Key is not a number")
+    };
+
+    let mut val = String::new();
+    for node in list.iter() {
+        if node.get_key() == arguments {
+            val = node.get_value();
+            number -= 1;
+        }
+        
+    }
+    
+            if val.is_empty() {
+                return Err("could not find key");
+            }
+    set_operation(format!("{number} {val}"), list, true);
+    match del_operation(format!("{arguments}"), list, true) {
+        Ok(t) => {
+            let printkey = t.get_key();
+            println!("{printkey}");
+        },
+        Err(e) => println!("{e}")
+    };
+
+    return Ok(number);
 }
 
 pub fn flushdb_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
