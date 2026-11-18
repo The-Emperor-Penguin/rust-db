@@ -54,6 +54,16 @@ pub fn find_key(arg: String) -> Result<String, &'static str> {
 
     }
 
+pub fn find_multi_get_args(s: String) -> Vec<String> {
+    
+    let mut output: Vec<String> = Vec::new();
+    let split_str: Vec<&str> = s.split(' ').collect();
+    for arg in split_str {
+        output.push(String::from(arg.trim()));
+    }
+    return output
+}
+
 pub fn find_multi_set_args(s: String) -> Result<Vec<(String, String)>, &'static str> {
     let mut output: Vec<(String, String)> = Vec::new(); 
 

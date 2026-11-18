@@ -1,5 +1,5 @@
 use std::collections::LinkedList;
-use crate::{db::{self, Nodes}, parser::{self, find_multi_set_args}};
+use crate::{db::{self, Nodes}, parser::{self, find_multi_set_args, find_multi_get_args}};
 
 pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>) -> Result<(), &'static str> {
     // Based on operation run the following function
@@ -153,8 +153,13 @@ pub fn mset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
 }
 
 pub fn mget_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+    let args = find_multi_get_args(String::from(argumnets));
+    for arg in args {
+        match get_operation(arg.clone(), list) {
+            Ok(val) => println!("{val}"),
+            Err(e) => println!("Error for key {arg}: {e}")
+        };
+    }
 }
 
 pub fn expire_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
