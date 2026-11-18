@@ -11,7 +11,7 @@ pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>
                 Err(e) => println!("{e}")
             };
         },
-        "EXIT" => exit_operation(argumnets, list),
+        "EXIT" => exit_operation(argumnets),
         "DEL" => {
             match del_operation(String::from(argumnets), list, true) {
                 Ok(node) => {
@@ -91,8 +91,10 @@ pub fn get_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Res
     return Err("No Value Found");
 }
 
-pub fn exit_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
+pub fn exit_operation(argumnets: &str) {
+
+    //Allow arguments to be passed to exit in case of future use and to ensure user wanted to exit
+
     if !argumnets.is_empty() {
         println!("EXIT does not take any arguments");
         return;
@@ -226,6 +228,10 @@ pub fn decr_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
 }
 
 pub fn flushdb_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    if !argumnets.is_empty() {
+        println!("FLUSHDB does not take any arguments");
+        return;
+    }
     list.clear();
     db::delete_file();
 }
