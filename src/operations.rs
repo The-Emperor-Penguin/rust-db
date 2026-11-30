@@ -1,19 +1,20 @@
-use std::collections::LinkedList;
-use crate::{db::{self, Nodes}, parser::{self, find_multi_set_args, find_multi_get_args}};
+use std::{collections::LinkedList, io::ErrorKind};
+use jiff::{ZonedDateTime, Span};
+use crate::{db::{self, Nodes, write_lpush, write_rpush}, parser::{self, find_key, find_key_and_value, find_multi_get_args, find_multi_set_args}};
 
-pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>) -> Result<(), &'static str> {
+pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::Nodes>) -> Result<(), &'static str> {
     // Based on operation run the following function
     match op {
-        "SET" => set_operation(String::from(argumnets), list, true),
+        "SET" => set_operation(String::from(argumnets), db_index, true),
         "GET" => {
-            match get_operation(String::from(argumnets), list) {
+            match get_operation(String::from(argumnets), db_index) {
                 Ok(output) => println!("{output}"),
                 Err(e) => println!("{e}")
             };
         },
         "EXIT" => exit_operation(argumnets),
         "DEL" => {
-            match del_operation(String::from(argumnets), list, true) {
+            match del_operation(String::from(argumnets), db_index, true) {
                 Ok(node) => {
                     let key = node.get_key();
                     println!("Node {key} deleted");
@@ -21,30 +22,33 @@ pub fn run_operation(op: &str, argumnets: &str, list: &mut LinkedList<db::Nodes>
                 Err(e) => println!("Failed to delete node, Error: {e}")
             }
         },
-        "EXISTS" => exists_operation(argumnets, list),
-        "MSET" => mset_operation(argumnets, list),
-        "MGET" => mget_operation(argumnets, list),
-        "EXPIRE" => expire_operation(argumnets, list),
-        "TTL" => ttl_operation(argumnets, list),
-        "RANGE" => range_operation(argumnets, list),
-        "BEGIN" => begin_operation(argumnets, list),
-        "COMMIT" => commit_operation(argumnets, list),
-        "ABORT" => abort_operation(argumnets, list),
-        "HSET" => hset_operation(argumnets, list),
-        "HGET" => hget_operation(argumnets, list),
-        "HGETALL" => hgetall_operation(argumnets, list),
-        "LPUSH" => lpush_operation(argumnets, list),
-        "RPUSH" => rpush_operation(argumnets, list),
-        "LRANGE" => lrange_operation(argumnets, list),
-        "INCR" => match incr_operation(String::from(argumnets), list) {
+        "EXISTS" => exists_operation(argumnets, db_index),
+        "MSET" => mset_operation(argumnets, db_index),
+        "MGET" => mget_operation(argumnets, db_index),
+        "EXPIRE" => match expire_operation(argumnets.to_string(), db_index, true) {
+            Ok(_) => println!("Added expire to node"),
+            Err(_) => println!("Could not add expire to node")
+        },
+        "TTL" => ttl_operation(argumnets, db_index),
+        "RANGE" => range_operation(argumnets, db_index),
+        "BEGIN" => begin_operation(argumnets, db_index),
+        "COMMIT" => commit_operation(argumnets, db_index),
+        "ABORT" => abort_operation(argumnets, db_index),
+        "HSET" => hset_operation(argumnets, db_index),
+        "HGET" => hget_operation(argumnets, db_index),
+        "HGETALL" => hgetall_operation(argumnets, db_index),
+        "LPUSH" => lpush_operation(argumnets, db_index, true),
+        "RPUSH" => rpush_operation(argumnets, db_index, true),
+        "LRANGE" => lrange_operation(argumnets, db_index),
+        "INCR" => match incr_operation(String::from(argumnets), db_index) {
             Ok(t) => println!("Key value now: {t}"),
             Err(e) => println!("{e}")
         },
-        "DECR" => match decr_operation(String::from(argumnets), list) {
+        "DECR" => match decr_operation(String::from(argumnets), db_index) {
             Ok(t) => println!("Key value now: {t}"),
             Err(e) => println!("{e}")
         },
-        "FLUSHDB" => flushdb_operation(argumnets, list),
+        "FLUSHDB" => flushdb_operation(argumnets, db_index),
         _ => return Err("Command not Found!"),
     }
     Ok(())
@@ -168,14 +172,74 @@ pub fn mget_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     }
 }
 
-pub fn expire_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn expire_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_to_file: bool) -> Result<(), ErrorKind> {
+    let (key, value) = match find_key_and_value(argumnets) {
+        Ok(items) => items,
+        Err(e) => {
+            println!("{e}");
+            return Err(ErrorKind::InvalidInput);
+        },
+    };
+
+    let sec: i64 = match value.trim().parse::<i64>() {
+        Ok(sec) if sec >= 0 || !write_to_file => sec,
+        Ok(_) => {
+            println!("Expiration seconds cannot be negative");
+            return Err(ErrorKind::InvalidInput);
+        }
+        Err(_) => return Err(ErrorKind::InvalidInput)
+    };
+    for node in list.iter_mut() {
+        if node.get_key() == key {
+            match node.set_expire(sec) {
+                Ok(_) => {
+                    if write_to_file {
+                        match ZonedDateTime::now().checked_add(Span::new().seconds(sec)) {
+                            Ok(time) => match db::write_expire(node.get_key().as_str(), time) {
+                                Ok(()) => return Ok(()),
+                                Err(_) => {
+                                    println!("Could not write expiration to db");
+                                    return Err(ErrorKind::Other)
+                                }
+                            },
+                            Err(e) => {
+                                println!("{e}");
+                                return Err(ErrorKind::InvalidData)
+                            }
+                        };
+                    }
+                    return Ok(());
+                },
+                Err(e) => {
+                    println!("{e}");
+                    return Err(ErrorKind::Unsupported)
+                }
+            };
+        }
+    }
+    println!("Could not find Node");
+    return Err(ErrorKind::NotFound);
 }
 
 pub fn ttl_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+    let key = match find_key(argumnets.to_string()) {
+        Ok(key) => key,
+        Err(e) => {
+            println!("{e}");
+            return
+        }
+    }; 
+    
+    for node in list.iter() {
+        if node.get_key() == key {
+            match node.get_ttl() {
+                Some(ttl) => println!("{ttl}"),
+                None => println!("No TTL is set")
+            };
+            return;
+        }
+    }
+    println!("Could not find node");
 }
 
 pub fn range_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
@@ -213,14 +277,44 @@ pub fn hgetall_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     println!("{argumnets}");
 }
 
-pub fn lpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn lpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_to_file: bool) {
+    let (key, value): (String, String) = match find_key_and_value(String::from(argumnets)) {
+        Ok((key, value)) => (key, value),
+        Err(e) => {
+            println!("{e}");
+            (String::new(), String::new())
+        }
+    };
+
+    if key.trim().is_empty() || value.trim().is_empty() {
+        println!("Key or value is empty!");
+        return
+    }
+
+    list.push_front(Nodes::new(key.clone(), value.clone()));
+    if write_to_file {
+        write_lpush(key.as_str(), value.as_str());
+    }
 }
 
-pub fn rpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn rpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_to_file: bool) {
+    let (key, value): (String, String) = match find_key_and_value(String::from(argumnets)) {
+        Ok((key, value)) => (key, value),
+        Err(e) => {
+            println!("{e}");
+            (String::new(), String::new())
+        }
+    };
+
+    if key.trim().is_empty() || value.trim().is_empty() {
+        println!("Key or value is empty!");
+        return
+    }
+
+    list.push_back(Nodes::new(key.clone(), value.clone()));
+    if write_to_file {
+        write_rpush(key.as_str(), value.as_str());
+    }
 }
 
 pub fn lrange_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {

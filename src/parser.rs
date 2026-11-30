@@ -117,3 +117,8 @@ pub fn find_operation_and_args(s: String) -> Result<(String, String), &'static s
 
     Ok((op_str, args))
 }
+
+pub fn find_list_range_args(s: String) {
+    let _ = s;
+    return 
+}

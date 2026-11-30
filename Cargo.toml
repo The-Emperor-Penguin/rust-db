@@ -1,7 +1,7 @@
 [package]
 name = "rust-db"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [[bin]]
 name = "rust-db"
@@ -22,4 +22,4 @@ panic_in_result_fn = "warn"
 tests_outside_test_module = "warn"
 
 [dependencies]
-jiff = "0.2.38"
+jiff = "1.0.3"

@@ -1,6 +1,8 @@
 use std::collections::LinkedList;
 use std::{fs, fs::File};
 use std::io::{Write, BufRead, BufReader, self};
+use jiff::tz::TimeZone;
+use jiff::{ZonedDateTime, Span, Timestamp};
 use crate::operations;
 
 const DB_FILE: &str = "data.db";
@@ -9,6 +11,8 @@ const DB_FILE: &str = "data.db";
 pub struct Nodes {
     key: String,
     value: String,
+    expiration: Option<ZonedDateTime>,
+    list: Option<LinkedList<String>>
 }
 impl Nodes {
     pub fn get_key(&self) -> String {
@@ -19,20 +23,86 @@ impl Nodes {
         self.value.to_string()
     }
 
+    pub fn get_list(&self) -> LinkedList<String> {
+        match self.list.as_ref() {
+            Some(list) => list.clone(),
+            None => LinkedList::new()
+        }
+    }
+
     pub fn new(key: String, value: String) -> Self {
-        Nodes {key, value}
+        Nodes {key, value, list: None, expiration: None}
     }
     pub fn update(&mut self, key: String, value: String) {
         self.key = key;
         self.value = value;
     }
+    pub fn new_list(key: String, list: LinkedList<String>) -> Self {
+        Nodes {key, value: String::new(), list: Some(list), expiration: None}
+    }
+    pub fn update_list(&mut self, key: String, list: LinkedList<String>) {
+        self.key = key;
+        self.list = Some(list)
+    }
+
+    pub fn prepend_list(&mut self, value: String) -> Result<(), &'static str>{
+        match &mut self.list {
+            Some(list) => Ok(list.push_front(value)),
+            None => Err("List Does not exist")
+        }
+    }
+
+    pub fn append_list(&mut self, value: String) -> Result<(), &'static str> {
+        match &mut self.list {
+            Some(list) => Ok(list.push_back(value)),
+            None => Err("List Does not exist")
+        }
+    }
+
+    pub fn list_exists(self) -> bool {
+        match self.list {
+            Some(_list) => true,
+            None => false
+        }
+    }
+
+    pub fn set_expire(&mut self, seconds: i64) -> Result<(), &'static str>{
+        let time = match ZonedDateTime::now().checked_add(Span::new().seconds(seconds)) {
+            Ok(time) => time,
+            Err(_) => return Err("Could not determine time")
+        };
+        self.expiration = Some(time);
+        return Ok(())
+    }
+
+    pub fn is_expired(self) -> Option<bool> {
+        let time = ZonedDateTime::now();
+        let exp = match self.expiration {
+            Some(t) => t,
+            None => return None
+        };
+        if exp < time {
+            return Some(true)
+        }
+        return Some(false)
+    }
+    pub fn get_ttl(&self) -> Option<i64> {
+        let expiration = match &self.expiration {
+            Some(time) => time,
+            None => return None
+        };
+
+        let now = ZonedDateTime::now();
+        let seconds = expiration.timestamp().as_second() - now.timestamp().as_second();
+
+        Some(seconds.max(0))
+    }
 }
 
 
 pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
-    let mut list: LinkedList<Nodes> = LinkedList::new();
-    
-    //TODO: Need to change it so we can match case the first section of each line
+    let mut index: LinkedList<Nodes> = LinkedList::new();
+
     let buf: BufReader<File> = match read_file() {
         Ok(buf) => buf,
         Err(_e) => return Ok(LinkedList::new())
@@ -44,7 +114,7 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
         };
 
         if line.is_empty() {
-            return Ok(list)
+            return Ok(index)
         }
 
         let mut sections: Vec<&str> = line.split(":").collect();
@@ -54,39 +124,73 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
         };
 
         let test_args = "test";
-
+        //NEED to remove TEST_ARGS before building index
         match *first_sections {
             "S" => {
                 if sections.len() > 3 {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File curropted, please delete db file and try again!"));
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
                 }
                 sections.remove(0);
                 let arguments = sections.join(" ");
-                operations::set_operation(arguments, &mut list, false);
+                operations::set_operation(arguments, &mut index, false);
             },
-            "SH" => operations::hset_operation(test_args, &mut list),
-            "LSA" => operations::rpush_operation(test_args, &mut list),
-            "LSP" => operations::lpush_operation(test_args, &mut list),
-            "SE" => operations::expire_operation(test_args, &mut list),
+            "SH" => operations::hset_operation(test_args, &mut index),
+            "LSA" => operations::rpush_operation(test_args, &mut index, false),
+            "LSP" => operations::lpush_operation(test_args, &mut index, false),
+            "SE" => {
+                if sections.len() > 3
+                {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "Data is not properly formated, DB curropted"))
+                }
+                sections.remove(0);
+                let expire = match sections.get(1) {
+                    Some(exp) => match exp.parse::<i64>() {
+                        Ok(expire) => expire,
+                        Err(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "Data is not properly formated, DB curropted"))
+                    },
+                    None => return Err(io::Error::new(io::ErrorKind::InvalidData, "Data is not properly formated, DB curropted"))
+                };
+
+                let ts = match Timestamp::from_second(expire) {
+                    Ok(ts) => ts,
+                    Err(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "Data is not properly formated, DB curropted"))
+                };
+
+                let temp_ttl = ts - Timestamp::now();
+                let ttl = temp_ttl.as_secs();
+                
+                sections.remove(1);
+                let args =  match sections.get(0) {
+                    Some(key) => {
+                        let trim = key.trim();
+                        format!("{trim} {ttl}")
+                    },
+                    None => return Err(io::Error::new(io::ErrorKind::InvalidData, "Data is not properly formated, DB curropted"))
+                };
+                match operations::expire_operation(args, &mut index, false) {
+                    Ok(_) => (),
+                    Err(e) => println!("{e}")
+                };
+            },
             "DEL" => {
                 if sections.len() > 2 {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File curropted, please delete db file and try again!"));
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
                 }
                 sections.remove(0);
                 let arguments = sections.join(" ");
-                let _ = operations::del_operation(arguments, &mut list, false);
+                let _ = operations::del_operation(arguments, &mut index, false);
             },
             _ => println!("DB is Corrupted")
         }
     }
 
-    Ok(list)
+    Ok(index)
 }
 
 pub fn read_file() -> Result<BufReader<File>, &'static str> {
     let file_exists = match fs::exists(DB_FILE) {
         Ok(exists) => exists,
-        Err(_) => return Err("Can not deterimne if file exists!")
+        Err(_) => return Err("Can not determine if file exists!")
     };
     if file_exists {
         let f = match File::open(DB_FILE) {
@@ -102,13 +206,20 @@ pub fn read_file() -> Result<BufReader<File>, &'static str> {
 }
 
 pub fn write_set(key: &str, value: &str) -> std::io::Result<()> {
-    let mut output = String::from("S:");
-    output.push_str(key);
-    output.push_str(":");
-    output.push_str(value);
-    output.push_str("\n");
-    write_to_file(output.as_str())?;
-    Ok(())
+    write_to_file(format!("S:{key}:{value}\n").as_str())
+}
+
+pub fn write_lpush(key: &str, value: &str) -> std::io::Result<()> {
+    write_to_file(format!("LSP:{key}:{value}\n").as_str())
+}
+
+pub fn write_rpush(key: &str, value: &str) -> std::io::Result<()> {
+    write_to_file(format!("LSA:{key}:{value}\n").as_str())
+}
+
+pub fn write_expire(key: &str, value: ZonedDateTime) -> std::io::Result<()> {
+    let sec = value.timestamp().as_second();
+    write_to_file(format!("SE:{key}:{sec}\n").as_str())
 }
 
 pub fn add_set(key: &str, value: &str) {
