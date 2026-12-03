@@ -23,11 +23,8 @@ impl Nodes {
         self.value.to_string()
     }
 
-    pub fn get_list(&self) -> LinkedList<String> {
-        match self.list.as_ref() {
-            Some(list) => list.clone(),
-            None => LinkedList::new()
-        }
+    pub fn get_list(&self) -> &Option<LinkedList<String>> {
+        return &self.list
     }
 
     pub fn new(key: String, value: String) -> Self {
@@ -37,7 +34,8 @@ impl Nodes {
         self.key = key;
         self.value = value;
     }
-    pub fn new_list(key: String, list: LinkedList<String>) -> Self {
+    pub fn new_list(key: String) -> Self {
+        let list: LinkedList<String> = LinkedList::new();
         Nodes {key, value: String::new(), list: Some(list), expiration: None}
     }
     pub fn update_list(&mut self, key: String, list: LinkedList<String>) {
@@ -59,8 +57,8 @@ impl Nodes {
         }
     }
 
-    pub fn list_exists(self) -> bool {
-        match self.list {
+    pub fn list_exists(&self) -> bool {
+        match &self.list {
             Some(_list) => true,
             None => false
         }
@@ -135,8 +133,24 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
                 operations::set_operation(arguments, &mut index, false);
             },
             "SH" => operations::hset_operation(test_args, &mut index),
-            "LSA" => operations::rpush_operation(test_args, &mut index, false),
-            "LSP" => operations::lpush_operation(test_args, &mut index, false),
+            "LSA" => {
+                if sections.len() > 3 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
+                }
+                sections.remove(0);
+                let arguments = sections.join(" ");
+
+                operations::rpush_operation(arguments.as_str(), &mut index, false);
+            },
+            "LSP" => {
+                if sections.len() > 3 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
+                }
+                sections.remove(0);
+                let arguments = sections.join(" ");
+
+                operations::lpush_operation(arguments.as_str(), &mut index, false);
+            },
             "SE" => {
                 if sections.len() > 3
                 {

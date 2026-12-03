@@ -1,6 +1,6 @@
-use std::{collections::LinkedList, io::ErrorKind};
+use std::{collections::LinkedList, fmt::write, io::ErrorKind};
 use jiff::{ZonedDateTime, Span};
-use crate::{db::{self, Nodes, write_lpush, write_rpush}, parser::{self, find_key, find_key_and_value, find_multi_get_args, find_multi_set_args}};
+use crate::{db::{self, Nodes, write_lpush, write_rpush}, parser::{self, find_key, find_key_and_value, find_lrange_args, find_multi_get_args, find_multi_set_args}};
 
 pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::Nodes>) -> Result<(), &'static str> {
     // Based on operation run the following function
@@ -243,8 +243,21 @@ pub fn ttl_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
 }
 
 pub fn range_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+    let (start, end) = match find_key_and_value(String::from(argumnets)) {
+        Ok(tuple) => tuple,
+        Err(e) => {
+            println!("Could not find arguments: {e}");
+            return;
+        }
+    };
+
+    for node in list.iter() {
+        let key = node.get_key();
+        let value = node.get_value();
+        if start < key && key < end {
+            println!("{value}");
+        }
+    }
 }
 
 pub fn begin_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
@@ -291,10 +304,47 @@ pub fn lpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_
         return
     }
 
-    list.push_front(Nodes::new(key.clone(), value.clone()));
-    if write_to_file {
-        write_lpush(key.as_str(), value.as_str());
+    for node in list.iter_mut() {
+        if node.get_key() == key {
+            if node.list_exists() {
+                match node.prepend_list(value.clone()) {
+                    Ok(_) => {
+                        if write_to_file {
+                            match write_lpush(&key, &value) {
+                                Ok(_) => (),
+                                Err(e) => println!("Could not write push: {e}")
+                            };
+                        }
+                        return;
+                    },
+                    Err(e) => {
+                        println!("{e}");
+                        return;
+                    }
+                };
+            }
+        }
     }
+    
+
+    let mut node = Nodes::new_list(key.clone());
+    match node.prepend_list(value.clone())  {
+        Ok(_) => (),
+        Err(e) => {
+            println!("{e}");
+            return;
+        }
+    };
+
+    list.push_front(node);
+
+    if write_to_file {
+        match write_lpush(&key, &value) {
+            Ok(_) => (),
+            Err(e) => println!("Could not write push: {e}")
+        }
+    }
+
 }
 
 pub fn rpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_to_file: bool) {
@@ -311,15 +361,102 @@ pub fn rpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_
         return
     }
 
-    list.push_back(Nodes::new(key.clone(), value.clone()));
-    if write_to_file {
-        write_rpush(key.as_str(), value.as_str());
+    for node in list.iter_mut() {
+        if node.get_key() == key {
+            if node.list_exists() {
+                match node.append_list(value.clone()) {
+                    Ok(_) => {
+                        if write_to_file {
+                            match write_rpush(&key, &value) {
+                                Ok(_) => (),
+                                Err(e) => println!("Could not write push: {e}")
+                            };
+                        }
+                        return;
+                    },
+                    Err(e) => {
+                        println!("{e}");
+                        return;
+                    }
+                };
+            }
+        }
     }
+    
+
+    let mut node = Nodes::new_list(key.clone());
+    match node.append_list(value.clone()) {
+        Ok(_) => (),
+        Err(e) => {
+            println!("{e}");
+            return;
+        }
+    };
+
+    list.push_front(node);
+
+    if write_to_file {
+        match write_rpush(&key, &value) {
+            Ok(_) => (),
+            Err(e) => println!("Could not write push: {e}")
+        }
+    }
+    
 }
 
 pub fn lrange_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+    let (key, start, stop) = match find_lrange_args(String::from(argumnets)) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("{e}");
+            return;
+        }
+    };
+
+    let start = match start.parse::<usize>() {
+        Ok(start) => start,
+        Err(e) => {
+            println!("start value NaN: {e}");
+            return;
+        }
+    };
+    let stop = match stop.parse::<usize>() {
+        Ok(stop) => stop,
+        Err(e) => {
+            println!("stop value NaN: {e}");
+            return;
+        }
+    };
+
+    for node in list.iter() {
+        let node_key = node.get_key();
+        if node_key == key {
+            let node_list = match node.get_list() {
+                Some(node_list) => node_list.to_owned(),
+                None => {
+                    println!("Nothing in list");
+                    return
+                }
+            };
+            if stop >= node_list.len() {
+                println!(
+                    "Error: stop range ({stop}) exceeds list length ({})",
+                    node_list.len()
+                );
+                return;
+            }
+            let mut index = 0;
+            for item in node_list.iter() {
+                if index < start || stop < index {
+                    index += 1;
+                    continue
+                }
+                println!("{item}");
+                index += 1;
+            }
+            return;
+        }
+    }
 }
 
 pub fn incr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Result<isize, &'static str> {

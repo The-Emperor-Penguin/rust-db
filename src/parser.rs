@@ -64,6 +64,27 @@ pub fn find_multi_get_args(s: String) -> Vec<String> {
     return output
 }
 
+pub fn find_lrange_args(s: String) -> Result<(String, String, String), &'static str> {
+    
+    let split_str: Vec<&str> = s.split(' ').collect();
+    if split_str.len() != 3 {
+        return Err("Only 3 arguments allowed")
+    }
+    let key = match split_str.get(0) {
+        Some(val) => val.to_string(),
+        None => return Err("Only 3 arguments allowed")
+    };
+    let start = match split_str.get(1) {
+        Some(val) => val.to_string(),
+        None => return Err("Only 3 arguments allowed")
+    };;
+    let stop = match split_str.get(2) {
+        Some(val) => val.to_string(),
+        None => return Err("Only 3 arguments allowed")
+    };
+    return Ok((key, start, stop))
+}
+
 pub fn find_multi_set_args(s: String) -> Result<Vec<(String, String)>, &'static str> {
     let mut output: Vec<(String, String)> = Vec::new(); 
 
@@ -116,9 +137,4 @@ pub fn find_operation_and_args(s: String) -> Result<(String, String), &'static s
     args.pop();
 
     Ok((op_str, args))
-}
-
-pub fn find_list_range_args(s: String) {
-    let _ = s;
-    return 
 }
