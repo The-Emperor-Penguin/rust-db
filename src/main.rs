@@ -4,6 +4,9 @@ mod parser;
 mod operations;
 mod db;
 
+#[cfg(test)]
+mod tests;
+
 fn get_and_run_command() {
     let mut index = match db::build_index() {
         Ok(index) => index,

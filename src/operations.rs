@@ -1,6 +1,6 @@
 use std::{collections::LinkedList, fmt::write, io::ErrorKind};
 use jiff::{ZonedDateTime, Span};
-use crate::{db::{self, Nodes, write_hset, write_lpush, write_rpush, write_set}, parser::{self, find_key, find_key_and_value, find_lrange_args, find_multi_get_args, find_multi_set_args}};
+use crate::{db::{self, Nodes, write_hset, write_lpop, write_lpush, write_rpop, write_rpush, write_set}, parser::{self, find_key, find_key_and_value, find_lrange_args, find_multi_get_args, find_multi_set_args}};
 
 pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::Nodes>, commit: bool) -> Result<bool, &'static str> {
     // Based on operation run the following function
@@ -42,13 +42,22 @@ pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::No
         "HGETALL" => hgetall_operation(argumnets, db_index),
         "LPUSH" => lpush_operation(argumnets, db_index, true),
         "RPUSH" => rpush_operation(argumnets, db_index, true),
-        "LRANGE" => lrange_operation(argumnets, db_index),
-        "INCR" => match incr_operation(String::from(argumnets), db_index) {
-            Ok(t) => println!("Key value now: {t}"),
+        "LPOP" => match lpop_operation(argumnets, db_index, true) {
+            Ok(val) => println!("{val}"),
             Err(e) => println!("{e}")
         },
-        "DECR" => match decr_operation(String::from(argumnets), db_index) {
-            Ok(t) => println!("Key value now: {t}"),
+        "RPOP" => match rpop_operation(argumnets, db_index, true) {
+            Ok(val) => println!("{val}"),
+            Err(e) => println!("{e}")
+        },
+        "LLEN" => llen_operation(argumnets, db_index),
+        "LRANGE" => lrange_operation(argumnets, db_index),
+        "INCR" => match incr_operation(String::from(argumnets), db_index, commit) {
+            Ok(t) => println!("{t}"),
+            Err(e) => println!("{e}")
+        },
+        "DECR" => match decr_operation(String::from(argumnets), db_index, commit) {
+            Ok(t) => println!("{t}"),
             Err(e) => println!("{e}")
         },
         "FLUSHDB" => flushdb_operation(argumnets, db_index),
@@ -96,12 +105,22 @@ pub fn get_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Res
         }
     };
 
+    let mut expired = false;
     for node in list.iter() {
         if node.get_key() == key {
+            if node.is_expired() {
+                expired = true;
+                break;
+            }
             return Ok(node.get_value());
         }
     }
-    return Err("nil");
+
+    if expired {
+        let _ = del_operation(key, list, true);
+    }
+
+    return Err("");
 }
 
 pub fn exit_operation(argumnets: &str) {
@@ -170,7 +189,7 @@ pub fn mget_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     for arg in args {
         match get_operation(arg.clone(), list) {
             Ok(val) => println!("{val}"),
-            Err(e) => println!("Error for key {arg}: {e}")
+            Err(e) => println!("")
         };
     }
 }
@@ -233,20 +252,28 @@ pub fn ttl_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
         }
     }; 
     
+    let mut expired = false;
     for node in list.iter() {
         if node.get_key() == key {
+            if node.is_expired() {
+                expired = true;
+                break;
+            }
             match node.get_ttl() {
                 Some(ttl) => println!("{ttl}"),
-                None => println!("No TTL is set")
+                None => println!("-1")
             };
             return;
         }
     }
-    println!("Could not find node");
+    if expired {
+        let _ = del_operation(key, list, true);
+    }
+    println!("-2");
 }
 
 pub fn range_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let (start, end) = match find_key_and_value(String::from(argumnets)) {
+    let (raw_start, raw_end) = match find_key_and_value(String::from(argumnets)) {
         Ok(tuple) => tuple,
         Err(e) => {
             println!("Could not find arguments: {e}");
@@ -254,13 +281,26 @@ pub fn range_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
         }
     };
 
+    let start = raw_start.trim_matches('"');
+    let end = raw_end.trim_matches('"');
+
+    let mut keys: Vec<String> = Vec::new();
     for node in list.iter() {
+        if node.is_expired() {
+            continue;
+        }
         let key = node.get_key();
-        let value = node.get_value();
-        if start < key && key < end {
-            println!("{value}");
+        let after_start = start.is_empty() || key.as_str() >= start;
+        let before_end = end.is_empty() || key.as_str() <= end;
+        if after_start && before_end {
+            keys.push(key);
         }
     }
+    keys.sort();
+    for key in keys {
+        println!("{key}");
+    }
+    println!("END");
 }
 
 pub fn begin_operation(commit: bool) -> bool {
@@ -375,9 +415,12 @@ pub fn hgetall_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
                 }
             };
             for item in hash_list {
+                let field = &item.0;
                 let value = &item.1;
+                println!("{field}");
                 println!("{value}");
             }
+            return;
         }
     }
     
@@ -497,6 +540,76 @@ pub fn rpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_
     
 }
 
+pub fn lpop_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_to_file: bool) -> Result<String, &'static str> {
+    let key = match find_key(String::from(argumnets)) {
+        Ok(key) => key,
+        Err(e) => return Err(e),
+    };
+
+    for node in list.iter_mut() {
+        if node.get_key() == key && node.list_exists() {
+            return match node.pop_front_list() {
+                Some(val) => {
+                    if write_to_file {
+                        if let Err(e) = write_lpop(&key) {
+                            println!("Could not write pop: {e}");
+                        }
+                    }
+                    Ok(val)
+                }
+                None => Err("Error: List is empty (nil)"),
+            };
+        }
+    }
+
+    Err("Error: Key not found (nil)")
+}
+
+pub fn rpop_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_to_file: bool) -> Result<String, &'static str> {
+    let key = match find_key(String::from(argumnets)) {
+        Ok(key) => key,
+        Err(e) => return Err(e),
+    };
+
+    for node in list.iter_mut() {
+        if node.get_key() == key && node.list_exists() {
+            return match node.pop_back_list() {
+                Some(val) => {
+                    if write_to_file {
+                        if let Err(e) = write_rpop(&key) {
+                            println!("Could not write pop: {e}");
+                        }
+                    }
+                    Ok(val)
+                }
+                None => Err("Error: List is empty (nil)"),
+            };
+        }
+    }
+
+    Err("Error: Key not found (nil)")
+}
+
+pub fn llen_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
+    let key = match find_key(String::from(argumnets)) {
+        Ok(key) => key,
+        Err(e) => {
+            println!("{e}");
+            return;
+        }
+    };
+
+    for node in list.iter() {
+        if node.get_key() == key {
+            if let Some(node_list) = node.get_list() {
+                println!("{}", node_list.len());
+                return;
+            }
+        }
+    }
+    println!("0");
+}
+
 pub fn lrange_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     let (key, start, stop) = match find_lrange_args(String::from(argumnets)) {
         Ok(t) => t,
@@ -506,14 +619,14 @@ pub fn lrange_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
         }
     };
 
-    let start = match start.parse::<usize>() {
+    let start = match start.parse::<isize>() {
         Ok(start) => start,
         Err(e) => {
             println!("start value NaN: {e}");
             return;
         }
     };
-    let stop = match stop.parse::<usize>() {
+    let stop = match stop.parse::<isize>() {
         Ok(stop) => stop,
         Err(e) => {
             println!("stop value NaN: {e}");
@@ -531,87 +644,80 @@ pub fn lrange_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
                     return
                 }
             };
-            if stop >= node_list.len() {
-                println!(
-                    "Error: stop range ({stop}) exceeds list length ({})",
-                    node_list.len()
-                );
+            let len = node_list.len() as isize;
+            if len == 0 {
                 return;
             }
-            let mut index = 0;
-            for item in node_list.iter() {
+            let start = if start < 0 {
+                (len + start).max(0)
+            } else {
+                start
+            };
+            let stop = if stop < 0 {
+                len + stop
+            } else {
+                stop.min(len - 1)
+            };
+            if stop < 0 || start > stop || start >= len {
+                return;
+            }
+            let start = start as usize;
+            let stop = stop as usize;
+            for (index, item) in node_list.iter().enumerate() {
                 if index < start || stop < index {
-                    index += 1;
-                    continue
+                    continue;
                 }
                 println!("{item}");
-                index += 1;
             }
             return;
         }
     }
 }
 
-pub fn incr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Result<isize, &'static str> {
-    let arguments = argumnets.trim();
-    let mut number: isize = match arguments.parse::<isize>() {
-        Ok(number) => number,
-        Err(_) => return Err("Key is not a number")
+pub fn incr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, commit: bool) -> Result<isize, &'static str> {
+    let key = match parser::find_key(argumnets) {
+        Ok(key) => key,
+        Err(e) => return Err(e)
     };
 
-    let mut val = String::new();
+    let mut number: isize = 0;
     for node in list.iter() {
-        if node.get_key() == arguments {
-            val = node.get_value();
-            number += 1;
+        if node.get_key() == key {
+            number = match node.get_value().trim().parse::<isize>() {
+                Ok(n) => n,
+                Err(_) => return Err("Value is not a number")
+            };
+            break;
         }
-        
     }
-    
-            if val.is_empty() {
-                return Err("could not find key");
-            }
-    set_operation(format!("{number} {val}"), list, true, false);
-    match del_operation(format!("{arguments}"), list, true) {
-        Ok(t) => {
-            let printkey = t.get_key();
-            println!("{printkey}");
-        },
-        Err(e) => println!("{e}")
-    };
 
-    return Ok(number);
+    number += 1;
+    set_operation(format!("{key} {number}"), list, true, commit);
+
+    Ok(number)
 }
 
-pub fn decr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Result<isize, &'static str> {
-    let arguments = argumnets.trim();
-    let mut number: isize = match arguments.parse::<isize>() {
-        Ok(number) => number,
-        Err(_) => return Err("Key is not a number")
+pub fn decr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, commit: bool) -> Result<isize, &'static str> {
+    let key = match parser::find_key(argumnets) {
+        Ok(key) => key,
+        Err(e) => return Err(e)
     };
 
-    let mut val = String::new();
+    let mut number: isize = 0;
     for node in list.iter() {
-        if node.get_key() == arguments {
-            val = node.get_value();
-            number -= 1;
+        if node.get_key() == key {
+            number = match node.get_value().trim().parse::<isize>() {
+                Ok(n) => n,
+                Err(_) => return Err("Value is not a number")
+            };
+            break;
         }
-        
     }
-    
-            if val.is_empty() {
-                return Err("could not find key");
-            }
-    set_operation(format!("{number} {val}"), list, true, false);
-    match del_operation(format!("{arguments}"), list, true) {
-        Ok(t) => {
-            let printkey = t.get_key();
-            println!("{printkey}");
-        },
-        Err(e) => println!("{e}")
-    };
 
-    return Ok(number);
+    number -= 1;
+    set_operation(format!("{key} {number}"), list, true, commit);
+
+    Ok(number)
 }
 
 pub fn flushdb_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {

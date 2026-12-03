@@ -104,6 +104,7 @@ impl Nodes {
         }
         self.key = key;
         self.value = value;
+        self.expiration = None;
     }
     pub fn new_list(key: String) -> Self {
         let list: LinkedList<String> = LinkedList::new();
@@ -128,6 +129,20 @@ impl Nodes {
         }
     }
 
+    pub fn pop_front_list(&mut self) -> Option<String> {
+        match &mut self.list {
+            Some(list) => list.pop_front(),
+            None => None,
+        }
+    }
+
+    pub fn pop_back_list(&mut self) -> Option<String> {
+        match &mut self.list {
+            Some(list) => list.pop_back(),
+            None => None,
+        }
+    }
+
     pub fn list_exists(&self) -> bool {
         match &self.list {
             Some(_list) => true,
@@ -144,16 +159,12 @@ impl Nodes {
         return Ok(())
     }
 
-    pub fn is_expired(self) -> Option<bool> {
+    pub fn is_expired(&self) -> bool {
         let time = ZonedDateTime::now();
-        let exp = match self.expiration {
-            Some(t) => t,
-            None => return None
-        };
-        if exp < time {
-            return Some(true)
+        match &self.expiration {
+            Some(exp) => exp.timestamp() <= time.timestamp(),
+            None => false,
         }
-        return Some(false)
     }
     pub fn get_ttl(&self) -> Option<i64> {
         let expiration = match &self.expiration {
@@ -192,8 +203,6 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
             None => return Err(io::Error::new(io::ErrorKind::InvalidData, "Could not access first part of db in row"))
         };
 
-        let test_args = "test";
-        //NEED to remove TEST_ARGS before building index
         match *first_sections {
             "S" => {
                 if sections.len() > 3 {
@@ -203,7 +212,14 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
                 let arguments = sections.join(" ");
                 operations::set_operation(arguments, &mut index, false, false);
             },
-            "SH" => operations::hset_operation(test_args, &mut index, false),
+            "SH" => {
+                if sections.len() > 4 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
+                }
+                sections.remove(0);
+                let arguments = sections.join(" ");
+                operations::hset_operation(arguments.as_str(), &mut index, false);
+            },
             "LSA" => {
                 if sections.len() > 3 {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
@@ -221,6 +237,22 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
                 let arguments = sections.join(" ");
 
                 operations::lpush_operation(arguments.as_str(), &mut index, false);
+            },
+            "LPOP" => {
+                if sections.len() > 2 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
+                }
+                sections.remove(0);
+                let arguments = sections.join(" ");
+                let _ = operations::lpop_operation(arguments.as_str(), &mut index, false);
+            },
+            "RPOP" => {
+                if sections.len() > 2 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
+                }
+                sections.remove(0);
+                let arguments = sections.join(" ");
+                let _ = operations::rpop_operation(arguments.as_str(), &mut index, false);
             },
             "SE" => {
                 if sections.len() > 3
@@ -303,6 +335,14 @@ pub fn write_lpush(key: &str, value: &str) -> std::io::Result<()> {
 
 pub fn write_rpush(key: &str, value: &str) -> std::io::Result<()> {
     write_to_file(format!("LSA:{key}:{value}\n").as_str())
+}
+
+pub fn write_lpop(key: &str) -> std::io::Result<()> {
+    write_to_file(format!("LPOP:{key}\n").as_str())
+}
+
+pub fn write_rpop(key: &str) -> std::io::Result<()> {
+    write_to_file(format!("RPOP:{key}\n").as_str())
 }
 
 pub fn write_expire(key: &str, value: ZonedDateTime) -> std::io::Result<()> {
