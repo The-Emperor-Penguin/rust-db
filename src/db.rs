@@ -62,6 +62,24 @@ impl Nodes {
         Nodes {key, value: String::new(), list: None, expiration: None, committed: false, hash_map: Some(map), old_val: None}
     }
 
+    pub fn get_hash_list(&self) -> &Option<LinkedList<(String, String)>> {
+        &self.hash_map
+    }
+
+    pub fn get_hash(&self, field: &String) -> Option<String> {
+        match &self.hash_map {
+            Some(hash_map) => {
+                for item in hash_map.iter() {
+                    if &item.0 == field {
+                        return Some(item.1.clone());
+                    }
+                }
+            },
+            None => return None
+        }
+        return None
+    }
+
     pub fn update_hash(&mut self, field: String, value: String) {
         let map = match &mut self.hash_map {
             Some(map) => map,
@@ -185,7 +203,7 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
                 let arguments = sections.join(" ");
                 operations::set_operation(arguments, &mut index, false, false);
             },
-            "SH" => operations::hset_operation(test_args, &mut index),
+            "SH" => operations::hset_operation(test_args, &mut index, false),
             "LSA" => {
                 if sections.len() > 3 {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "DB File corrupted, please delete db file and try again!"));
@@ -274,6 +292,9 @@ pub fn read_file() -> Result<BufReader<File>, &'static str> {
 
 pub fn write_set(key: &str, value: &str) -> std::io::Result<()> {
     write_to_file(format!("S:{key}:{value}\n").as_str())
+}
+pub fn write_hset(key: &str, field: &str, value: &str) -> std::io::Result<()> {
+    write_to_file(format!("SH:{key}:{field}:{value}\n").as_str())
 }
 
 pub fn write_lpush(key: &str, value: &str) -> std::io::Result<()> {

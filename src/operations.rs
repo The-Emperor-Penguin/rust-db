@@ -1,6 +1,6 @@
 use std::{collections::LinkedList, fmt::write, io::ErrorKind};
 use jiff::{ZonedDateTime, Span};
-use crate::{db::{self, Nodes, write_lpush, write_rpush, write_set}, parser::{self, find_key, find_key_and_value, find_lrange_args, find_multi_get_args, find_multi_set_args}};
+use crate::{db::{self, Nodes, write_hset, write_lpush, write_rpush, write_set}, parser::{self, find_key, find_key_and_value, find_lrange_args, find_multi_get_args, find_multi_set_args}};
 
 pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::Nodes>, commit: bool) -> Result<bool, &'static str> {
     // Based on operation run the following function
@@ -29,15 +29,15 @@ pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::No
         "MSET" => mset_operation(argumnets, db_index),
         "MGET" => mget_operation(argumnets, db_index),
         "EXPIRE" => match expire_operation(argumnets.to_string(), db_index, true) {
-            Ok(_) => println!("Added expire to node"),
-            Err(_) => println!("Could not add expire to node")
+            Ok(_) => println!("1"),
+            Err(_) => println!("Error: Could not add expire to node")
         },
         "TTL" => ttl_operation(argumnets, db_index),
         "RANGE" => range_operation(argumnets, db_index),
         "BEGIN" => {commit = begin_operation(commit);},
         "COMMIT" => {commit = commit_operation(db_index, commit);},
         "ABORT" => {commit = abort_operation(db_index, commit);},
-        "HSET" => hset_operation(argumnets, db_index),
+        "HSET" => hset_operation(argumnets, db_index, true),
         "HGET" => hget_operation(argumnets, db_index),
         "HGETALL" => hgetall_operation(argumnets, db_index),
         "LPUSH" => lpush_operation(argumnets, db_index, true),
@@ -101,7 +101,7 @@ pub fn get_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Res
             return Ok(node.get_value());
         }
     }
-    return Err("No Value Found");
+    return Err("nil");
 }
 
 pub fn exit_operation(argumnets: &str) {
@@ -305,19 +305,82 @@ pub fn abort_operation(list: &mut LinkedList<db::Nodes>, commit: bool) -> bool {
     return false;
 }
 
-pub fn hset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn hset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_to_file: bool) {
+    //Reusing function since it has the required functionallity
+    let (key, field, value) = match find_lrange_args(String::from(argumnets)) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("{e}");
+            return;
+        }
+    };
+    for node in list.iter_mut() {
+        if node.get_key() == key {
+            node.update_hash(field.clone(), value.clone());
+            if write_to_file {
+                match write_hset(key.as_str(), field.as_str(), value.as_str()) {
+                    Ok(_) => (),
+                    Err(_) => println!("Could not write hash set")
+                };
+            }
+            return;
+        }
+    }
+    let mut node = Nodes::new_hash(key.clone());
+    node.update_hash(field.clone(), value.clone());
+    if write_to_file {
+        match write_hset(key.as_str(), field.as_str(), value.as_str()) {
+            Ok(_) => (),
+            Err(_) => println!("Could not write hash set")
+        };
+    }
+    list.push_front(node);
 }
 
 pub fn hget_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+    
+    let (key, field): (String, String) = match find_key_and_value(String::from(argumnets)) {
+        Ok((key, value)) => (key, value),
+        Err(e) => {
+            println!("{e}");
+            (String::new(), String::new())
+        }
+    };
+    for node in list.iter() {
+        if node.get_key() == key {
+            match node.get_hash(&field) {
+                Some(value) => println!("{value}"),
+                None => println!("0")
+            }
+        }
+    }
 }
 
 pub fn hgetall_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+    let key = match find_key(String::from(argumnets)) {
+        Ok(key) => key,
+        Err(e) => {
+            println!("{e}");
+            return;
+        }
+    };
+    
+    for node in list.iter() {
+        if &node.get_key() == &key {
+            let hash_list = match node.get_hash_list() {
+                Some(t) => t,
+                None => {
+                    println!("No Hashes Exit");
+                    return;
+                }
+            };
+            for item in hash_list {
+                let value = &item.1;
+                println!("{value}");
+            }
+        }
+    }
+    
 }
 
 pub fn lpush_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>, write_to_file: bool) {
