@@ -1,11 +1,14 @@
 use std::{collections::LinkedList, fmt::write, io::ErrorKind};
 use jiff::{ZonedDateTime, Span};
-use crate::{db::{self, Nodes, write_lpush, write_rpush}, parser::{self, find_key, find_key_and_value, find_lrange_args, find_multi_get_args, find_multi_set_args}};
+use crate::{db::{self, Nodes, write_lpush, write_rpush, write_set}, parser::{self, find_key, find_key_and_value, find_lrange_args, find_multi_get_args, find_multi_set_args}};
 
-pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::Nodes>) -> Result<(), &'static str> {
+pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::Nodes>, commit: bool) -> Result<bool, &'static str> {
     // Based on operation run the following function
+
+    let mut commit = commit;
+
     match op {
-        "SET" => set_operation(String::from(argumnets), db_index, true),
+        "SET" => set_operation(String::from(argumnets), db_index, true, commit),
         "GET" => {
             match get_operation(String::from(argumnets), db_index) {
                 Ok(output) => println!("{output}"),
@@ -31,9 +34,9 @@ pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::No
         },
         "TTL" => ttl_operation(argumnets, db_index),
         "RANGE" => range_operation(argumnets, db_index),
-        "BEGIN" => begin_operation(argumnets, db_index),
-        "COMMIT" => commit_operation(argumnets, db_index),
-        "ABORT" => abort_operation(argumnets, db_index),
+        "BEGIN" => {commit = begin_operation(commit);},
+        "COMMIT" => {commit = commit_operation(db_index, commit);},
+        "ABORT" => {commit = abort_operation(db_index, commit);},
         "HSET" => hset_operation(argumnets, db_index),
         "HGET" => hget_operation(argumnets, db_index),
         "HGETALL" => hgetall_operation(argumnets, db_index),
@@ -51,10 +54,10 @@ pub fn run_operation(op: &str, argumnets: &str, db_index: &mut LinkedList<db::No
         "FLUSHDB" => flushdb_operation(argumnets, db_index),
         _ => return Err("Command not Found!"),
     }
-    Ok(())
+    Ok(commit)
 }
 
-pub fn set_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_to_file: bool) {
+pub fn set_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_to_file: bool, commit: bool) {
     let mut found: bool = false;
 
     let tvalues = match parser::find_key_and_value(argumnets) {
@@ -72,14 +75,14 @@ pub fn set_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_
     for node in list.iter_mut() {
         if node.get_key() == key {
             found = true;
-            node.update(key.clone(), value.clone());
+            node.update(key.clone(), value.clone(), commit);
         }
     }
     if !found {
-        _ = list.push_front_mut(db::Nodes::new(key.clone(), value.clone()));
+        _ = list.push_front_mut(db::Nodes::new(key.clone(), value.clone(), commit));
     }
 
-    if write_to_file {
+    if write_to_file && !commit {
         db::write_set(key.as_str(), value.as_str()).expect("Could not write set to db file");
     }
 }
@@ -140,8 +143,8 @@ pub fn del_operation(argumnets: String, list: &mut LinkedList<db::Nodes>, write_
 
 pub fn exists_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     match get_operation(String::from(argumnets), list) {
-        Ok(_) => println!("Value Exists"),
-        Err(e) => println!("{e}")
+        Ok(_) => println!("1"),
+        Err(e) => println!("0")
     }
 }
 
@@ -157,7 +160,7 @@ pub fn mset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
         let key = items.0;
         let value = items.1;
         let set_args = format!("{key} {value}");
-        set_operation(set_args, list, true);
+        set_operation(set_args, list, true, false);
     }
     
 }
@@ -260,19 +263,46 @@ pub fn range_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
     }
 }
 
-pub fn begin_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn begin_operation(commit: bool) -> bool {
+    if commit {
+        println!("Already started transaction, keeping transaction open");
+    }
+    return true
 }
 
-pub fn commit_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn commit_operation(list: &mut LinkedList<db::Nodes>, commit: bool) -> bool {
+    if !commit {
+        println!("No transaction started");
+        return false;
+    }
+    for node in list.iter_mut() {
+        if node.to_commit() {
+            node.set_commit(false);
+            node.clear_old_val();
+            let _ = write_set(node.get_key().as_str(), node.get_value().as_str());
+        }
+    }
+    return false;
 }
 
-pub fn abort_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
-    let _ = list;
-    println!("{argumnets}");
+pub fn abort_operation(list: &mut LinkedList<db::Nodes>, commit: bool) -> bool {
+    if !commit {
+        println!("No transaction started");
+        return false;
+    }
+    for node in list.iter_mut() {
+        if node.to_commit() {
+            node.rollback();
+        }
+    }
+    while let Some(pos) = list.iter().position(|x| x.to_commit()) {
+        let mut temp_list = list.split_off(pos);
+        if temp_list.pop_front().is_none() {
+            return false;
+        }
+        list.append(&mut temp_list);
+    }
+    return false;
 }
 
 pub fn hset_operation(argumnets: &str, list: &mut LinkedList<db::Nodes>) {
@@ -478,7 +508,7 @@ pub fn incr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Re
             if val.is_empty() {
                 return Err("could not find key");
             }
-    set_operation(format!("{number} {val}"), list, true);
+    set_operation(format!("{number} {val}"), list, true, false);
     match del_operation(format!("{arguments}"), list, true) {
         Ok(t) => {
             let printkey = t.get_key();
@@ -509,7 +539,7 @@ pub fn decr_operation(argumnets: String, list: &mut LinkedList<db::Nodes>) -> Re
             if val.is_empty() {
                 return Err("could not find key");
             }
-    set_operation(format!("{number} {val}"), list, true);
+    set_operation(format!("{number} {val}"), list, true, false);
     match del_operation(format!("{arguments}"), list, true) {
         Ok(t) => {
             let printkey = t.get_key();

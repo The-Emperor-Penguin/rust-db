@@ -11,12 +11,16 @@ fn get_and_run_command() {
             std::process::exit(16)
         }
     };
+    let mut to_commit = false;
     loop {
         let command_input = parser::read_input().expect("Could not read user input");
         let (operation, arguments) = parser::find_operation_and_args(command_input).expect("Could not parse user input");
-        match operations::run_operation(operation.trim(), arguments.trim(), &mut index) {
-            Ok(_) => (),
-            Err(e) => println!("{e}")
+        to_commit = match operations::run_operation(operation.trim(), arguments.trim(), &mut index, to_commit) {
+            Ok(com) => com,
+            Err(e) => {
+                println!("{e}");
+                continue
+            }
         }
     }
 }

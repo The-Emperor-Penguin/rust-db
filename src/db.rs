@@ -11,10 +11,36 @@ const DB_FILE: &str = "data.db";
 pub struct Nodes {
     key: String,
     value: String,
+    // Committed means that it needs to be committed to the database
+    committed: bool,
+    hash_map: Option<LinkedList<(String,String)>>,
     expiration: Option<ZonedDateTime>,
-    list: Option<LinkedList<String>>
+    list: Option<LinkedList<String>>,
+    old_val: Option<String>,
 }
 impl Nodes {
+
+    pub fn to_commit(&self) -> bool {
+        self.committed
+    }
+
+    pub fn set_commit(&mut self, commit: bool) {
+        self.committed = commit;
+    }
+
+    pub fn clear_old_val(&mut self) {
+        self.old_val = None;
+    }
+
+    pub fn rollback(&mut self) -> bool {
+        if let Some(old) = self.old_val.take() {
+            self.value = old;
+            self.committed = false;
+            return true;
+        }
+        false
+    }
+
     pub fn get_key(&self) -> String {
         self.key.to_string()
     }
@@ -27,16 +53,43 @@ impl Nodes {
         return &self.list
     }
 
-    pub fn new(key: String, value: String) -> Self {
-        Nodes {key, value, list: None, expiration: None}
+    pub fn new(key: String, value: String, committed: bool) -> Self {
+        Nodes {key, value, list: None, expiration: None, committed, hash_map: None, old_val: None}
     }
-    pub fn update(&mut self, key: String, value: String) {
+
+    pub fn new_hash(key: String) -> Self{
+        let map: LinkedList<(String, String)> = LinkedList::new();
+        Nodes {key, value: String::new(), list: None, expiration: None, committed: false, hash_map: Some(map), old_val: None}
+    }
+
+    pub fn update_hash(&mut self, field: String, value: String) {
+        let map = match &mut self.hash_map {
+            Some(map) => map,
+            None => {
+                println!("No map on node");
+                return;
+            }
+        };
+        for item in map.iter_mut() {
+            if item.0 == field {
+                item.1 = value;
+                return;
+            }
+        }
+        map.push_front((field, value));
+    }
+
+    pub fn update(&mut self, key: String, value: String, commit: bool) {
+        if commit && !self.committed {
+            self.old_val = Some(self.value.clone());
+            self.committed = true;
+        }
         self.key = key;
         self.value = value;
     }
     pub fn new_list(key: String) -> Self {
         let list: LinkedList<String> = LinkedList::new();
-        Nodes {key, value: String::new(), list: Some(list), expiration: None}
+        Nodes {key, value: String::new(), list: Some(list), expiration: None, committed: false, hash_map: None, old_val: None}
     }
     pub fn update_list(&mut self, key: String, list: LinkedList<String>) {
         self.key = key;
@@ -130,7 +183,7 @@ pub fn build_index() -> Result<LinkedList<Nodes>, io::Error> {
                 }
                 sections.remove(0);
                 let arguments = sections.join(" ");
-                operations::set_operation(arguments, &mut index, false);
+                operations::set_operation(arguments, &mut index, false, false);
             },
             "SH" => operations::hset_operation(test_args, &mut index),
             "LSA" => {
